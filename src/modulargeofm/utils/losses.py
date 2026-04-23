@@ -192,7 +192,7 @@ class CombinedSegLoss:
     Parameters
     ----------
     num_classes : int
-        Number of segmentation classes. Use 1 for binary segmentation.
+        Number of segmentation classes. Use 2 for binary segmentation.
     ce_weight : float
         Weight of the cross-entropy/BCE loss term.
     tversky_weight : float
