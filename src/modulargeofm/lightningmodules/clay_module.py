@@ -45,7 +45,7 @@ class ClayMLPSegmentorModule(L.LightningModule):
         batch.pop('y')
         pred_logits = self.model(batch)
         pred_logits = pred_logits.detach().cpu()
-        if self.num_classes==1:
+        if self.num_classes <= 2:
             prob = torch.sigmoid(pred_logits)
             pred = torch.where(prob>0.5, 1, 0)
         else:
