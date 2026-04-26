@@ -1,4 +1,5 @@
 import torch
+import torch.nn as nn
 import torch.nn.functional as F
 from distmap import l1_distance_transform
 from modulargeofm.utils.shared import to_one_hot, boundary_map
@@ -56,7 +57,7 @@ def tversky_loss(pred_logits, target, mask=None, alpha=0.7, beta=0.3, eps=1e-6, 
     else:
         return loss  # per-sample
 
-def boundary_loss(pred_logits, target, mask=None, alpha=0.5, beta=0.5,  eps=1e-16, num_classes=2):
+def boundary_distance_loss(pred_logits, target, mask=None, alpha=0.5, beta=0.5,  eps=1e-16, num_classes=2):
     """
     Compute the boundary loss using foreground and background distance maps.
 
@@ -173,7 +174,7 @@ def boundary_iou_loss(pred_logits, target, mask=None, num_classes=2, kernel_size
     else:
         return loss
 
-class CombinedSegLoss:
+class CombinedSegLoss(nn.Module):
     """
     Combined segmentation loss integrating cross-entropy, Tversky, and boundary losses.
 
@@ -220,23 +221,31 @@ class CombinedSegLoss:
     """
     def __init__(self,
                  num_classes=2,
-                 ce_weight=0.4,
-                 tversky_weight=0.3,
-                 boundary_weight=0.3,
+                 use_uncertainty_weighting=True,
                  tversky_alpha=0.7,
                  tversky_beta=0.3,
                  boundary_alpha=0.5,
-                 boundary_beta=0.5):
+                 boundary_beta=0.5,
+
+                 # use when uncertainty weighting is disabled
+                 ce_weight=0.4,
+                 tversky_weight=0.3,
+                 boundary_weight=0.3,
+                 ):
         self.num_classes = num_classes
-        self.ce_w = ce_weight
-        self.tversky_w = tversky_weight
-        self.boundary_w = boundary_weight
+        self.use_uw = use_uncertainty_weighting
         self.tversky_alpha = tversky_alpha
         self.tversky_beta = tversky_beta
         self.boundary_alpha = boundary_alpha
         self.boundary_beta = boundary_beta
+        self.ce_w = ce_weight
+        self.tversky_w = tversky_weight
+        self.boundary_w = boundary_weight
+         # learnable log variances for uncertainty weighting
+        if self.use_uw:
+            self.log_vars = nn.Parameter(torch.zeros(3))  # [log_var_ce, log_var_tversky, log_var_boundary]
 
-    def __call__(self, pred_logits, target, mask=None, eps=1e-6):
+    def forward(self, pred_logits, target, mask=None, eps=1e-6):
         if mask is not None and mask.ndim < pred_logits.ndim:
             mask = mask.unsqueeze(1)
         target = target.squeeze(1) if target.ndim == 4 and target.shape[1] == 1 else target
@@ -264,24 +273,42 @@ class CombinedSegLoss:
                                num_classes=self.num_classes)
 
         # boundary loss
-        # boundary = boundary_loss(pred_logits,
-        #                           target_one_hot,
-        #                           mask=mask,
-        #                           alpha=self.boundary_alpha,
-        #                           beta=self.boundary_beta,
-        #                           eps=eps,
-        #                           num_classes=self.num_classes
-        #                               )
-        boundary = boundary_iou_loss(pred_logits, 
-                                     target_one_hot, 
-                                     mask=mask, 
-                                     num_classes=self.num_classes, 
-                                     kernel_size=3, 
-                                     reduction='mean', 
-                                     eps=1e-6)
-        ce_loss = self.ce_w * ce
-        tverky_loss = self.tversky_w * tversky
-        boundary_loss = self.boundary_w * boundary
-        total = ce_loss + tverky_loss + boundary_loss
-        return total, ce_loss, tverky_loss, boundary_loss
+        boundary = boundary_distance_loss(pred_logits,
+                                          target_one_hot,
+                                          mask=mask,
+                                          alpha=self.boundary_alpha,
+                                          beta=self.boundary_beta,
+                                          eps=eps,
+                                          num_classes=self.num_classes)
+        # boundary = boundary_iou_loss(pred_logits, 
+        #                              target_one_hot, 
+        #                              mask=mask, 
+        #                              num_classes=self.num_classes, 
+        #                              kernel_size=3, 
+        #                              reduction='mean', 
+        #                              eps=1e-6)
+        if self.use_uw:
+            losses = torch.stack([ce, tversky, boundary])
+            precision = torch.exp(-self.log_vars)
+            weighted = precision * losses + self.log_vars
+            total = weighted.sum()
+            return {
+                "loss": total,
+                "ce": weighted[0],
+                "tversky": weighted[1],
+                "boundary": weighted[2],
+                "log_vars": self.log_vars.detach(),
+                "weights": precision.detach()
+            }
+        else:
+            ce_loss = self.ce_w * ce
+            tversky_loss = self.tversky_w * tversky
+            boundary_loss = self.boundary_w * boundary
+            total = ce_loss + tversky_loss + boundary_loss
+            return {
+                "loss": total,
+                "ce": ce_loss,
+                "tversky": tversky_loss,
+                "boundary": boundary_loss
+            }
 
