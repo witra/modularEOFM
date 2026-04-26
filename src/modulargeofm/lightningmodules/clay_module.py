@@ -9,7 +9,8 @@ class ClayMLPSegmentorModule(L.LightningModule):
                  encoder_config,
                  decoder_config,
                  num_classes,
-                 yhat_post_fn=None
+                 yhat_post_fn=None,
+                 use_uncertainty_weighting=True
                  ):
         super().__init__()
         self.num_classes = num_classes
@@ -18,12 +19,15 @@ class ClayMLPSegmentorModule(L.LightningModule):
             decoder_config,
             num_classes)
         self.loss_fn = CombinedSegLoss(num_classes=num_classes,
-                                       ce_weight=0.2,
-                                       tversky_weight=0.3,
-                                       boundary_weight=0.5)
+                                       use_uncertainty_weighting=use_uncertainty_weighting,
+                                    #    ce_weight=0.2,
+                                    #    tversky_weight=0.3,
+                                    #    boundary_weight=0.5,
+                                       )
         self.val_metrics_fn = SegmentationMetrics(num_classes=num_classes, tversky_alpha=0.7, tversky_beta=0.3)
         self.test_metrics_fn = SegmentationMetrics(num_classes=num_classes, tversky_alpha=0.7, tversky_beta=0.3)
         self.yhat_post_fn = yhat_post_fn
+        self.use_uw = use_uncertainty_weighting
 
     def forward(self, data_dict):
         return self.model(data_dict)
@@ -69,14 +73,14 @@ class ClayMLPSegmentorModule(L.LightningModule):
         mask_yhat = torch.isfinite(y_hat) # (B, 1, H, W), not one-hot code yet
         mask = mask_x & mask_yhat
         pred_logits = self.model(batch)
-        total_loss, ce_loss, tversky_loss, boundary_loss = self.loss_fn(pred_logits, y_hat, mask=mask, eps=1e-6)
+        loss = self.loss_fn(pred_logits, y_hat, mask=mask, eps=1e-6)
+        total_loss, ce_loss, tversky_loss, boundary_loss = loss["loss"], loss["ce"], loss["tversky"], loss["boundary"]
 
         # Log and check for NaNs
         if torch.isnan(total_loss):
             raise ValueError(f"NaN loss detected!, {total_loss}")
         if mode == 'val':
             self.val_metrics_fn.update(pred_logits, y_hat, mask=mask)
-        
         if mode == 'test':
             self.test_metrics_fn.update(pred_logits, y_hat, mask=mask)
 
