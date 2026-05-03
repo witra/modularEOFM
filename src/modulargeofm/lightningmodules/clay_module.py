@@ -1,8 +1,12 @@
 import lightning as L
 import torch
+import wandb
 from modulargeofm.backbones.models.clay_models import ClayMLPSegmentor
 from modulargeofm.utils.losses import CombinedSegLoss
 from modulargeofm.utils.metrics import SegmentationMetrics
+from modulargeofm.utils.viz import create_validation_figure
+from typing import Optional
+
 
 class ClayMLPSegmentorModule(L.LightningModule):
     def __init__(self,
@@ -10,7 +14,8 @@ class ClayMLPSegmentorModule(L.LightningModule):
                  decoder_config,
                  num_classes,
                  yhat_post_fn=None,
-                 use_uncertainty_weighting=True
+                 use_uncertainty_weighting=True,
+                 log_val_images: Optional[dict] = None, # assume the same idxs for all epochs for now, can be extended to epoch-specific idxs if needed
                  ):
         super().__init__()
         self.num_classes = num_classes
@@ -28,6 +33,22 @@ class ClayMLPSegmentorModule(L.LightningModule):
         self.test_metrics_fn = SegmentationMetrics(num_classes=num_classes, tversky_alpha=0.7, tversky_beta=0.3)
         self.yhat_post_fn = yhat_post_fn
         self.use_uw = use_uncertainty_weighting
+        
+        if log_val_images:
+            self.val_viz_idxs = log_val_images.get("val_viz_idxs", None)
+            self.batch_size = log_val_images.get("batch_size", None)
+            self.channel_idxs = log_val_images.get("channel_idx", [0, ]) # default to the first channel if not specified
+
+        if self.val_viz_idxs and self.batch_size:
+            # collect the first batch of the validation epoch for visualization
+            self.batch_idxs = []
+            self.idxs = []
+            for idx in self.val_viz_idxs:
+                batch_idx = idx // self.batch_size
+                idx = idx % self.batch_size
+                self.batch_idxs.append(batch_idx)
+                self.idxs.append(idx)
+
 
     def forward(self, data_dict):
         return self.model(data_dict)
@@ -35,7 +56,8 @@ class ClayMLPSegmentorModule(L.LightningModule):
     def training_step(self, batch):
         return self.shared_step(batch, 'train')
 
-    def validation_step(self, batch):
+    def validation_step(self, batch, batch_idx):
+        self.val_batchidx = batch_idx
         return self.shared_step(batch, 'val')
 
     def test_step(self, batch):
@@ -48,7 +70,7 @@ class ClayMLPSegmentorModule(L.LightningModule):
         coords = batch['y']
         batch.pop('y')
         pred_logits = self.model(batch)
-        pred_logits = pred_logits.detach().cpu()
+        # pred_logits = pred_logits.detach().cpu()
         if self.num_classes <= 2:
             prob = torch.sigmoid(pred_logits)
             pred = torch.where(prob>0.5, 1, 0)
@@ -66,7 +88,7 @@ class ClayMLPSegmentorModule(L.LightningModule):
         y_hat = batch["y"] # torch.stack(batch["y"], dim=0).to(self.device)
         batch['waves'] = batch['waves'][0] if batch['waves'].ndim > 1 else batch['waves']
         batch['gsd'] = batch['gsd'][0] if batch['gsd'].numel() > 1 else batch['gsd']
-        batch.pop('y')
+        # batch.pop('y')
         if self.yhat_post_fn: # adjust y_hat size according to task type e.g., binary segmentation
             y_hat = self.yhat_post_fn(y_hat)
         mask_x = torch.isfinite(batch['pixels']).all(dim=1).unsqueeze(1) # (B, 1, H, W)
@@ -79,8 +101,29 @@ class ClayMLPSegmentorModule(L.LightningModule):
         # Log and check for NaNs
         if torch.isnan(total_loss):
             raise ValueError(f"NaN loss detected!, {total_loss}")
+        # update metrics and show the selected validation images, gt_masks, and pred_masks in the first few epochs for debugging
         if mode == 'val':
             self.val_metrics_fn.update(pred_logits, y_hat, mask=mask)
+            if self.val_batchidx in self.batch_idxs:
+                idxs = [i for i, x, in enumerate(self.batch_idxs) if x == self.val_batchidx]
+                images = batch['pixels'][idxs, self.channel_idxs, :, : ]
+                y_hats =  batch['y'][idxs, :, :]
+                if self.num_classes <= 2:
+                    prob = torch.sigmoid(pred_logits) # [B, 1, H, W]
+                    prob = prob[:, 0, :, :] # [B, H, W]
+                    pred = torch.where(prob>0.5, 1, 0)
+                    pred = pred.squeeze(1) # [B, H, W]
+                else:
+                    prob = torch.softmax(pred_logits, dim=1) # [B, C, H, W]
+                    prob = prob.max(dim=1) # [B, H, W]
+                    pred = torch.argmax(prob, dim=1) # [B, H, W]
+                pred_logits = pred_logits[idxs, :, :, :]
+                fig = create_validation_figure(images, y_hats, pred_logits, prob)
+                fig_wandb = wandb.Image(fig)
+                self.logger.experiment.log({
+                    "val_predictions": fig_wandb,
+                    "epoch": self.current_epoch
+                },  step=self.global_step)
         if mode == 'test':
             self.test_metrics_fn.update(pred_logits, y_hat, mask=mask)
 
@@ -123,7 +166,10 @@ class ClayMLPSegmentorModule(L.LightningModule):
         self.log("val_tversky", metrics["tversky_index"], prog_bar=True)
         self.log("val_dice", metrics["dice_coefficient"], prog_bar=True)
         self.log("val_biou", metrics["boundary_iou"], prog_bar=True)
-        self.val_metrics_fn.reset()  
+        self.val_metrics_fn.reset() 
+        if len(self.validation_output) > 0:
+
+
     
     def on_test_epoch_end(self):
         metrics = self.val_metrics_fn.compute()
