@@ -232,6 +232,7 @@ class CombinedSegLoss(nn.Module):
                  tversky_weight=0.3,
                  boundary_weight=0.3,
                  ):
+        super().__init__()
         self.num_classes = num_classes
         self.use_uw = use_uncertainty_weighting
         self.tversky_alpha = tversky_alpha
