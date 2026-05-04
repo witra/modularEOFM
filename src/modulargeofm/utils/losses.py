@@ -117,7 +117,7 @@ def boundary_distance_loss(pred_logits, target, mask=None, alpha=0.5, beta=0.5, 
         weighted_dist_bg = ((ones-p) * distmap_bg).sum(dim=[2, 3])
         normalizer_fg = distmap_fg.sum(dim=[2, 3]) + eps
         normalizer_bg = distmap_bg.sum(dim=[2, 3]) + eps
-
+    # print('check val loss', alpha, weighted_dist_fg, normalizer_fg, beta, weighted_dist_bg, normalizer_bg)
     return 1-(alpha * weighted_dist_fg / normalizer_fg + beta * weighted_dist_bg / normalizer_bg).mean()
 
 def boundary_iou_loss(pred_logits, target, mask=None, num_classes=2, kernel_size=3, reduction='mean', eps=1e-6):
@@ -244,7 +244,7 @@ class CombinedSegLoss(nn.Module):
         self.boundary_w = boundary_weight
          # learnable log variances for uncertainty weighting
         if self.use_uw:
-            self.log_vars = nn.Parameter(torch.zeros(3))  # [log_var_ce, log_var_tversky, log_var_boundary]
+            self.log_vars = nn.Parameter(torch.zeros(2))  # [log_var_ce, log_var_tversky, log_var_boundary]
 
     def forward(self, pred_logits, target, mask=None, eps=1e-6):
         if mask is not None and mask.ndim < pred_logits.ndim:
@@ -274,13 +274,14 @@ class CombinedSegLoss(nn.Module):
                                num_classes=self.num_classes)
 
         # boundary loss
-        boundary = boundary_distance_loss(pred_logits,
-                                          target_one_hot,
-                                          mask=mask,
-                                          alpha=self.boundary_alpha,
-                                          beta=self.boundary_beta,
-                                          eps=eps,
-                                          num_classes=self.num_classes)
+        # TODO: fix the nan issue when using boundary_distance_loss. It seems the distance maps can have very large values which causes instability in the loss. Consider normalizing the distance maps or using a different formulation.
+        # boundary = boundary_distance_loss(pred_logits,
+        #                                   target_one_hot,
+        #                                   mask=mask,
+        #                                   alpha=self.boundary_alpha,
+        #                                   beta=self.boundary_beta,
+        #                                   eps=eps,
+        #                                   num_classes=self.num_classes)
         # boundary = boundary_iou_loss(pred_logits, 
         #                              target_one_hot, 
         #                              mask=mask, 
@@ -289,7 +290,7 @@ class CombinedSegLoss(nn.Module):
         #                              reduction='mean', 
         #                              eps=1e-6)
         if self.use_uw:
-            losses = torch.stack([ce, tversky, boundary])
+            losses = torch.stack([ce, tversky]) #torch.stack([ce, tversky, boundary])
             precision = torch.exp(-self.log_vars)
             weighted = precision * losses + self.log_vars
             total = weighted.sum()
@@ -297,19 +298,19 @@ class CombinedSegLoss(nn.Module):
                 "loss": total,
                 "ce": weighted[0],
                 "tversky": weighted[1],
-                "boundary": weighted[2],
+                # "boundary": weighted[2],
                 "log_vars": self.log_vars.detach(),
                 "weights": precision.detach()
             }
         else:
-            ce_loss = self.ce_w * ce
-            tversky_loss = self.tversky_w * tversky
-            boundary_loss = self.boundary_w * boundary
-            total = ce_loss + tversky_loss + boundary_loss
+            ce = self.ce_w * ce
+            tversky = self.tversky_w * tversky
+            # boundary = self.boundary_w * boundary
+            total = ce + tversky + boundary
             return {
                 "loss": total,
-                "ce": ce_loss,
-                "tversky": tversky_loss,
-                "boundary": boundary_loss
+                "ce": ce,
+                "tversky": tversky,
+                # "boundary": boundary
             }
 
