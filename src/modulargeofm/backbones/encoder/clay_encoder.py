@@ -7,7 +7,7 @@
 #   Source: https://github.com/Clay-foundation/model/blob/main/claymodel/finetune/segment/factory.py
 #
 # Modifications:
-# - implemented SegmentEncoder to ClayTransformerEncoder
+# - allow to return intermediate feature maps from specified layers for downstream tasks
 # - Adjusted import paths and minor formatting
 #
 # You may obtain a copy of the Apache License 2.0 at:
@@ -62,6 +62,7 @@ class ClayTransformerEncoder(ClayEncoder):
         )
         # Load model from checkpoint if provided
         self.load_from_ckpt(ckpt_path)
+        self.feature_maps = feature_maps if feature_maps is not None else []
     
     def load_from_ckpt(self, ckpt_path):
         """
