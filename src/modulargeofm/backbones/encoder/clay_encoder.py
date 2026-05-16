@@ -99,6 +99,8 @@ class ClayTransformerEncoder(ClayEncoder):
             for name, param in self.named_parameters():
                 if name in new_state_dict:
                     param.requires_grad = False
+            
+            print('encoder loaded and frozen from checkpoint:', ckpt_path)
 
     def forward(self, datacube):
         """
@@ -136,10 +138,10 @@ class ClayTransformerEncoder(ClayEncoder):
             patches = attn(patches) + patches
             patches = ff(patches) + patches
             if idx in self.feature_maps:
-                _patch = patches[:, 1:, :] # [B L D] , D = dim
+                _patch = patches[:, :, :] # [B 1+L D] , D = dim
                 features.append(_patch)
         patches = self.transformer.norm(patches)
-        _patch = patches[:, 1:, :] # [B L D] , D = dim
+        _patch = patches[:, :, :] # [B 1+L D] , D = dim
         features.append(_patch)
         return features
 def clay_encoder_small(**kwargs):
