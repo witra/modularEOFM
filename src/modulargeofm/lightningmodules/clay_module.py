@@ -88,13 +88,18 @@ class ClayMLPSegmentorModule(L.LightningModule):
         lr=1e-4,
         weight_decay=0.01
         )
-        scheduler = torch.optim.lr_scheduler.CosineAnnealingWarmRestarts(
-            optimizer,
-            T_0=100,
-            T_mult=1,
-            eta_min=1e-4 * 100,
-            last_epoch=-1,
-        )
+        # scheduler = torch.optim.lr_scheduler.CosineAnnealingWarmRestarts(
+        #     optimizer,
+        #     T_0=100,
+        #     T_mult=1,
+        #     eta_min=1e-4 * 100,
+        #     last_epoch=-1,
+        # )
+        scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(
+                    optimizer,
+                    T_max=15,
+                    eta_min=1e-6
+                    )
     
         return {
                 "optimizer": optimizer,
