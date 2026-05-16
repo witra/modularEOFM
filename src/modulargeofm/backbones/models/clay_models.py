@@ -25,11 +25,14 @@ class ClayMLPSegmentor(nn.Module):
         self.decoder_config = decoder_config
         self.other_config = other_config
         self.encoder = ClayTransformerEncoder(**self.encoder_config)
-        # self.decoder = SimpleMLPDecoder(embed_dims=[self.encoder_config['dim']], 
-        #                                 **self.decoder_config)
+        self.LoSAs = nn.ModuleList([LoSAAdepter(dim=self.encoder_config['dim'], 
+                                  r=self.other_config['rank']) 
+                                  for _ in self.encoder_config.get('feature_maps', [])])
+        self.LoSAs.append(LoSAAdepter(dim=self.encoder_config['dim'], r=self.other_config['rank']))
+        self.decoder = SimpleMLPDecoder(embed_dims=[self.encoder_config['dim']], **self.decoder_config)
         
         self.head = SegmentationHead(
-            in_channels=self.encoder_config['dim'], #self.decoder_config['out_channels'],
+            in_channels=self.decoder_config['out_channels'], #self.encoder_config['dim'], #
             out_channels=num_class,
             upscale_factor=self.encoder_config['patch_size'])
         
@@ -55,7 +58,7 @@ class ClayMLPSegmentor(nn.Module):
         W_patches = W_in // self.encoder_config['patch_size']
         x = rearrange(x, "B (H W) D -> B D H W", H=H_patches, W=W_patches)
         
-        # x = self.decoder([x]) # do we need this?
+        x = self.decoder([x]) # do we need this?
         # tomorrow, try to training
         return self.head(x)
     
