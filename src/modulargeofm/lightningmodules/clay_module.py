@@ -14,6 +14,7 @@ class ClayMLPSegmentorModule(L.LightningModule):
                  encoder_config,
                  decoder_config,
                  num_classes,
+                 other_config=None,
                  yhat_post_fn=None,
                  use_uncertainty_weighting=True,
                  log_val_images: Optional[dict] = None, # assume the same idxs for all epochs for now, can be extended to epoch-specific idxs if needed
@@ -23,7 +24,8 @@ class ClayMLPSegmentorModule(L.LightningModule):
         self.model = ClayMLPSegmentor(
             encoder_config,
             decoder_config,
-            num_classes)
+            num_classes,
+            other_config=other_config)
         self.loss_fn = CombinedSegLoss(num_classes=num_classes,
                                        use_uncertainty_weighting=use_uncertainty_weighting,
                                     #    ce_weight=0.2,
@@ -81,8 +83,26 @@ class ClayMLPSegmentorModule(L.LightningModule):
         return {'coords': coords, 'pred': pred, 'prob': prob}
 
     def configure_optimizers(self):
-       optimizer = torch.optim.Adam(self.parameters(), lr=1e-2)
-       return optimizer
+        optimizer = torch.optim.AdamW(
+        self.parameters(),
+        lr=1e-4,
+        weight_decay=0.01
+        )
+        scheduler = torch.optim.lr_scheduler.CosineAnnealingWarmRestarts(
+            optimizer,
+            T_0=100,
+            T_mult=1,
+            eta_min=1e-4 * 100,
+            last_epoch=-1,
+        )
+    
+        return {
+                "optimizer": optimizer,
+                "lr_scheduler": {
+                    "scheduler": scheduler,
+                    "interval": "step"
+                    }
+                }
 
     def shared_step(self, batch, mode):
         y_hat = batch["y"] # torch.stack(batch["y"], dim=0).to(self.device)
@@ -121,7 +141,7 @@ class ClayMLPSegmentorModule(L.LightningModule):
                 #     print('prob shape after softmax:', prob.shape)
                 # print('shapes before visualization:')
                 # print(images.shape, y_hats.shape, pred.shape, prob.shape)
-                val_idx = [ self.val_batchidx * self.batch_size + i for i in sel_idxs ]
+                val_idx = [self.val_batchidx * self.batch_size + i for i in sel_idxs ]
                 fig = create_validation_figure(images, y_hats, pred, num_classes=self.num_classes, probs=prob, names=val_idx)
                 fig_wandb = wandb.Image(fig)
                 self.logger.experiment.log({
