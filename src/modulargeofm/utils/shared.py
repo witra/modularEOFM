@@ -1,6 +1,9 @@
 import torch
 import torch.nn.functional as F
 import kornia.morphology as morph
+import zarr
+import numpy as np
+import xarray as xr
 
 def to_one_hot(x: torch.Tensor, num_classes: int) -> torch.Tensor:
     """
@@ -59,3 +62,33 @@ def boundary_map(mask, kernel_size=3):
      dilated = morph.dilation(mask, kernel)
      erosion = morph.erosion(mask, kernel)
      return (dilated - erosion).clamp(min=0, max=1)
+
+def get_data_freq(zarr_path, classes, label_key='labels', chunks='auto'):
+    """
+    Compute the frequency of each class in the dataset stored in a Zarr file.
+
+    Parameters
+    ----------
+    zarr_path : str
+        Path to the Zarr file containing the dataset.
+    classes : list
+        List of class labels for which to compute frequencies.
+    label_key : str, default='labels'
+        Key in the Zarr file where the label data is stored.
+
+    Returns
+    -------
+    dict
+        A dictionary mapping class labels to their frequency counts.
+    
+    Notes
+    -----
+    - Assumes that the labels are stored as integers in the specified key.
+    """
+    ds = xr.open_zarr(zarr_path, decode_coords="all", chunks=chunks)
+    da = ds[label_key]
+    freq_dict = {}
+    for class_label in classes:
+        count = da.where(da == class_label).count().compute().item()
+        freq_dict[str(class_label)] = count
+    return freq_dict 
