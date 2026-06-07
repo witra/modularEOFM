@@ -88,7 +88,9 @@ def get_data_freq(zarr_path, classes, label_key='labels', chunks='auto'):
     ds = xr.open_zarr(zarr_path, decode_coords="all", chunks=chunks)
     da = ds[label_key]
     freq_dict = {}
+    total = 0
     for class_label in classes:
         count = da.where(da == class_label).count().compute().item()
         freq_dict[str(class_label)] = count
-    return freq_dict 
+        total += count
+    return freq_dict, total
