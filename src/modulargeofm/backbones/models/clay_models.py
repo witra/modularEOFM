@@ -33,7 +33,7 @@ class ClayMLPSegmentor(nn.Module):
         
         self.head = SegmentationHead(
             in_channels=self.decoder_config['out_channels'], #self.encoder_config['dim'], #
-            out_channels=num_class,
+            out_channels=num_class if num_class > 2 else 1,
             upscale_factor=self.encoder_config['patch_size'])
         
         
