@@ -49,6 +49,8 @@ def tversky_loss(pred_logits, target, mask=None, alpha=0.7, beta=0.3, eps=1e-6, 
 
     tversky = (TP) / (TP + alpha * FP + beta * FN + eps)
     loss = 1. - tversky.mean(dim=1)  # average across classes
+    # print('loss shape in tversky_loss:', tversky.shape, loss.shape)
+    # print(loss)
 
     if reduction == 'mean':
         return loss.mean()
@@ -226,6 +228,7 @@ class CombinedSegLoss(nn.Module):
                  tversky_beta=0.3,
                  boundary_alpha=0.5,
                  boundary_beta=0.5,
+                 bce_ce_loss_weight=None,
 
                  # use when uncertainty weighting is disabled
                  ce_weight=0.4,
@@ -242,21 +245,23 @@ class CombinedSegLoss(nn.Module):
         self.ce_w = ce_weight
         self.tversky_w = tversky_weight
         self.boundary_w = boundary_weight
+        self.bce_ce_loss_weight = bce_ce_loss_weight
          # learnable log variances for uncertainty weighting
         if self.use_uw:
             self.log_vars = nn.Parameter(torch.zeros(2))  # [log_var_ce, log_var_tversky, log_var_boundary]
 
     def forward(self, pred_logits, target, mask=None, eps=1e-6):
+        device = pred_logits.device
         if mask is not None and mask.ndim < pred_logits.ndim:
             mask = mask.unsqueeze(1)
         target = target.squeeze(1) if target.ndim == 4 and target.shape[1] == 1 else target
         target_one_hot  = to_one_hot(target, self.num_classes)
 
         # BCE / CE
-        if self.num_classes == 2:
-            ce_elementwise = F.binary_cross_entropy_with_logits(pred_logits, target_one_hot, reduction='none')
+        if self.num_classes <= 2:
+            ce_elementwise = F.binary_cross_entropy_with_logits(pred_logits, target_one_hot, weight=self.bce_ce_loss_weight, reduction='none')
         else:
-            ce_elementwise = F.cross_entropy(pred_logits, target.long(), reduction='none').unsqueeze(1)
+            ce_elementwise = F.cross_entropy(pred_logits, target.long(), weight=self.bce_ce_loss_weight.to(device), reduction='none').unsqueeze(1)
 
         if mask is not None:
             ce = (ce_elementwise * mask).sum() / (mask.sum() + eps)
@@ -306,7 +311,7 @@ class CombinedSegLoss(nn.Module):
             ce = self.ce_w * ce
             tversky = self.tversky_w * tversky
             # boundary = self.boundary_w * boundary
-            total = ce + tversky + boundary
+            total = ce + tversky + 0 #boundary tversky
             return {
                 "loss": total,
                 "ce": ce,
