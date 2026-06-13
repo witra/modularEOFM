@@ -28,8 +28,10 @@ class ClayMLPSegmentorModule(L.LightningModule):
             other_config=other_config)
         self.loss_fn = CombinedSegLoss(num_classes=num_classes,
                                        use_uncertainty_weighting=use_uncertainty_weighting,
+                                       bce_ce_loss_weight=other_config['bce_ce_loss_weight'],
                                     #    ce_weight=0.2,
-                                    #    tversky_weight=0.3,
+                                       tversky_alpha=0.2,
+                                        tversky_beta=0.8,
                                     #    boundary_weight=0.5,
                                        )
         self.val_metrics_fn = SegmentationMetrics(num_classes=num_classes, tversky_alpha=0.7, tversky_beta=0.3)
@@ -86,7 +88,7 @@ class ClayMLPSegmentorModule(L.LightningModule):
         optimizer = torch.optim.AdamW(
         self.parameters(),
         lr=1e-4,
-        weight_decay=0.01
+        weight_decay=1e-4
         )
         # scheduler = torch.optim.lr_scheduler.CosineAnnealingWarmRestarts(
         #     optimizer,
@@ -97,8 +99,8 @@ class ClayMLPSegmentorModule(L.LightningModule):
         # )
         scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(
                     optimizer,
-                    T_max=15,
-                    eta_min=1e-6
+                    T_max=1,
+                    eta_min=1e-9
                     )
     
         return {
@@ -121,8 +123,8 @@ class ClayMLPSegmentorModule(L.LightningModule):
         mask = mask_x & mask_yhat
         pred_logits = self.model(batch)
         loss = self.loss_fn(pred_logits, y_hat, mask=mask, eps=1e-6)
-        total_loss, ce_loss, tversky_loss, boundary_loss = loss["loss"], loss["ce"], loss["tversky"], 0 # loss["boundary"]
-
+        total_loss, ce_loss, tversky_loss, boundary_loss = loss["loss"], loss["ce"], loss["tversky"], 0 # loss["boundary"]  loss["tversky"]
+            
         # Log and check for NaNs
         if torch.isnan(total_loss):
             raise ValueError(f"NaN loss detected!, {total_loss}")
@@ -181,26 +183,26 @@ class ClayMLPSegmentorModule(L.LightningModule):
                 prog_bar=True,
                 logger=True,
                 sync_dist=True)
-        self.log(name=f"{mode}_lossboundary",
-                batch_size=len(batch['pixels']),
-                value=boundary_loss,
-                on_step=True,
-                on_epoch=True,
-                prog_bar=True,
-                logger=True,
-                sync_dist=True)
+        # self.log(name=f"{mode}_lossboundary",
+        #         batch_size=len(batch['pixels']),
+        #         value=boundary_loss,
+        #         on_step=True,
+        #         on_epoch=True,
+        #         prog_bar=True,
+        #         logger=True,
+        #         sync_dist=True)
         return total_loss
     
     def on_validation_epoch_end(self):
         metrics = self.val_metrics_fn.compute()
-        self.log("val_tversky", metrics["tversky_index"], prog_bar=True)
-        self.log("val_dice", metrics["dice_coefficient"], prog_bar=True)
-        self.log("val_biou", metrics["boundary_iou"], prog_bar=True)
+        self.log("val_metric_tversky", metrics["tversky_index"], prog_bar=True)
+        self.log("val_metric_dice", metrics["dice_coefficient"], prog_bar=True)
+        self.log("val_metric_biou", metrics["boundary_iou"], prog_bar=True)
         self.val_metrics_fn.reset()
         
     def on_test_epoch_end(self):
         metrics = self.val_metrics_fn.compute()
-        self.log("test_tversky", metrics["tversky_index"])
-        self.log("test_dice", metrics["dice_coefficient"])
-        self.log("test_biou", metrics["boundary_iou"])
+        self.log("test_metric_tversky", metrics["tversky_index"])
+        self.log("test_metric_dice", metrics["dice_coefficient"])
+        self.log("test_metric_biou", metrics["boundary_iou"])
         self.val_metrics_fn.reset()
