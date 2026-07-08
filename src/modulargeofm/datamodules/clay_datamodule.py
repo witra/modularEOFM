@@ -230,8 +230,9 @@ class ClayIterableDataset(IterableDataset):
             gc.collect()
                 
 class ClayDataset(Dataset):
-    def __init__(self, chip_zarr_dir, augment=None, num_augment=1, pred=False):
+    def __init__(self, chip_zarr_dir, band_idxs=None, augment=None, num_augment=1, pred=False):
         self.chip_zarr_dir = chip_zarr_dir
+        self.band_idxs = band_idxs
         self.augment = augment
         self.num_augment = num_augment
         self.pred=pred
@@ -251,7 +252,11 @@ class ClayDataset(Dataset):
         idx = idx // self.num_augment  if self.augment else idx
         path_id, i = self.index[idx]
         z = zarr.open(self.zarr_paths[path_id], mode='r')
-        pixel = torch.from_numpy(z['pixels'][i])
+        if not self.band_idxs:
+            pixel = torch.from_numpy(z['pixels'][i][:, :, :])
+        else:
+            pixel = torch.from_numpy(z['pixels'][i][self.band_idxs, :, :])
+        
         if self.pred:
             ycoord = z['ycoord'][i]
             xcoord = z['xcoord'][i]
@@ -376,8 +381,8 @@ class ClayIterableDataModule(L.LightningDataModule):
         self.metadata = Box(yaml.safe_load(open(metadata_path)))
         self.input_dims = input_dims
         self.input_overlap = input_overlap
-        self.verify_x_fn = verify_x_fn,
-        self.verify_y_fn = verify_y_fn,
+        self.verify_x_fn = verify_x_fn
+        self.verify_y_fn = verify_y_fn
         self.augmentation = augmentation
         self.batch_size = batch_size
         self.num_workers = num_workers
