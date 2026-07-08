@@ -360,7 +360,8 @@ class ClayIterableDataModule(L.LightningDataModule):
                  metadata_path: str,
                  input_dims: dict,
                  input_overlap: dict={'x': 0, 'y': 0},
-                 verify_fn: Union[Callable, str]='default',
+                 verify_x_fn: Union[Callable, str]='default',
+                 verify_y_fn: Union[Callable, str]='default',
                  augmentation: Union[Callable, str]=None,
                  batch_size: int=1,
                  num_workers: int=4,
@@ -375,7 +376,8 @@ class ClayIterableDataModule(L.LightningDataModule):
         self.metadata = Box(yaml.safe_load(open(metadata_path)))
         self.input_dims = input_dims
         self.input_overlap = input_overlap
-        self.verify_fn = verify_fn
+        self.verify_x_fn = verify_x_fn,
+        self.verify_y_fn = verify_y_fn,
         self.augmentation = augmentation
         self.batch_size = batch_size
         self.num_workers = num_workers
@@ -449,7 +451,8 @@ class ClayIterableDataModule(L.LightningDataModule):
                                                 input_dims=self.input_dims,
                                                 input_overlap=self.input_overlap,
                                                 mode="train",
-                                                verify_x_fn=self.verify_fn,
+                                                verify_x_fn=self.verify_x_fn,
+                                                verify_y_fn=self.verify_y_fn,
                                                 batch_size=self.batch_size,
                                                 augmentation=self.augmentation,
                                                 filter_x_thres=self.filter_x_thres,
@@ -459,7 +462,8 @@ class ClayIterableDataModule(L.LightningDataModule):
                                               input_dims=self.input_dims,
                                               input_overlap=self.input_overlap,
                                               mode="val",
-                                              verify_x_fn=self.verify_fn,
+                                              verify_x_fn=self.verify_x_fn,
+                                              verify_y_fn=self.verify_y_fn,
                                               batch_size=self.batch_size,
                                               filter_x_thres=self.filter_x_thres,
                                               filter_y_thres=self.filter_y_thres
@@ -471,7 +475,8 @@ class ClayIterableDataModule(L.LightningDataModule):
                                                input_dims=self.input_dims,
                                                input_overlap=self.input_overlap,
                                                mode="test",
-                                               verify_x_fn=self.verify_fn,
+                                               verify_x_fn=self.verify_x_fn,
+                                               verify_y_fn=self.verify_y_fn,
                                                batch_size=self.batch_size,
                                                filter_x_thres=self.filter_x_thres,
                                                filter_y_thres=self.filter_y_thres
@@ -482,8 +487,9 @@ class ClayIterableDataModule(L.LightningDataModule):
             self.pred_ds = ClayIterableDataset(pred_samples,
                                                 input_dims=self.input_dims,
                                                 input_overlap=self.input_overlap,
-                                                verify_x_fn=self.verify_fn,
                                                 mode="predict",
+                                                verify_x_fn=self.verify_x_fn,
+                                                verify_y_fn=self.verify_y_fn,
                                                 batch_size=self.batch_size,
                                                 filter_x_thres=self.filter_x_thres,
                                                 filter_y_thres=self.filter_y_thres
