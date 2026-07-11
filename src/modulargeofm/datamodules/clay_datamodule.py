@@ -305,7 +305,9 @@ class ClayIterableDataModule(L.LightningDataModule):
         Spatial dimensions of input patches.
     input_overlap : dict, default={'x': 0, 'y': 0}
         Overlap size between adjacent patches.
-    verify_fn : {"basic"} or callable, default='basic'
+    verify_x_fn : {"default"} or callable, default='default'
+        Function for validating patch quality.
+    verify_y_fn : {"default"} or callable, default='default'
         Function for validating patch quality.
     augmentation : callable or str, optional
         Optional data augmentation function.
