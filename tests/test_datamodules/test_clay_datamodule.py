@@ -403,7 +403,8 @@ def test_clay_datamodule_init(mock_open_func):
     assert isinstance(dm.data_kinds, list) and all(isinstance(k, str) for k in dm.data_kinds)
     assert isinstance(dm.input_dims, dict) and dm.input_dims == {'x': 64, 'y': 64}
     assert isinstance(dm.input_overlap, dict) and dm.input_overlap == {'x': 16, 'y': 16}
-    assert callable(dm.verify_fn) or dm.verify_fn == 'basic'
+    assert callable(dm.verify_x_fn) or dm.verify_fn == 'default'
+    assert callable(dm.verify_y_fn) or dm.verify_fn == 'default'
     assert callable(dm.augmentation) or dm.augmentation is None
     assert isinstance(dm.batch_size, int) and dm.batch_size == 2
     assert isinstance(dm.num_workers, int) and dm.num_workers == 0
