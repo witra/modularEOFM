@@ -1,7 +1,7 @@
 import pytest
 import torch
 from unittest.mock import patch, MagicMock
-from modulargeofm.utils.losses import tversky_loss, boundary_loss, boundary_iou_loss, CombinedSegLoss
+from modulargeofm.utils.losses import tversky_loss, boundary_distance_loss, boundary_iou_loss, CombinedSegLoss
 from modulargeofm.utils.shared import to_one_hot
 
 fakedata = [
@@ -235,7 +235,7 @@ def test_boundary_loss_mock_numerical_correctness(mock_dist):
     alpha, beta = 0.5, 0.5
     expected = 1 - alpha
 
-    out = boundary_loss(pred_logits, target, alpha=alpha, beta=beta)
+    out = boundary_distance_loss(pred_logits, target, alpha=alpha, beta=beta)
     assert torch.isclose(out, torch.tensor(expected), atol=1e-6)
 
 @patch("modulargeofm.utils.losses.l1_distance_transform")
@@ -250,7 +250,7 @@ def test_boundary_loss_mask_with_mock(mock_dist):
 
     # Mask excludes everything → weighted numerators become zero
     mask = torch.zeros(B, H, W)
-    out = boundary_loss(pred_logits, target, mask=mask)
+    out = boundary_distance_loss(pred_logits, target, mask=mask)
 
     # Because all terms are masked, weighted_fg = weighted_bg = 0
     # => loss = 1 - α*0/eps + β*0/eps → approx 1
@@ -260,7 +260,7 @@ def test_boundary_loss_mask_with_mock(mock_dist):
 def test_boundary_loss_with_actual_l1_distance_transform(dataset):
     pred_logits, target, num_classes, min_expected, max_expected, desc = dataset
     target = to_one_hot(target, num_classes)
-    out = boundary_loss(pred_logits, target, num_classes=num_classes)
+    out = boundary_distance_loss(pred_logits, target, num_classes=num_classes)
     assert out <= max_expected
 
 @pytest.mark.parametrize('dataset', fakedata)
@@ -301,6 +301,7 @@ def test_combined_loss_weighted_sum(mock_bce, mock_tversky, mock_boundary, mock_
 
     loss_fn = CombinedSegLoss(
         num_classes=2,
+        use_uncertainty_weighting=False,
         ce_weight=0.4,
         tversky_weight=0.3,
         boundary_weight=0.3,
@@ -309,7 +310,7 @@ def test_combined_loss_weighted_sum(mock_bce, mock_tversky, mock_boundary, mock_
     pred = torch.randn(1, 1, 1, 2)
     target = to_one_hot(torch.tensor([[0, 1]]), num_classes=2)
 
-    out, _, _, _ = loss_fn(pred, target)
+    out = loss_fn(pred, target)
 
     # Expected:
     #   ce = 10
@@ -317,14 +318,18 @@ def test_combined_loss_weighted_sum(mock_bce, mock_tversky, mock_boundary, mock_
     #   boundary = 3
     # loss = 0.4*10 + 0.3*2 + 0.3*3 = 4 + 0.6 + 0.9 = 5.5
     expected = 5.5
-    assert torch.isclose(out, torch.tensor(expected), atol=1e-6)
+    assert torch.isclose(out['loss'], torch.tensor(expected), atol=1e-6)
 
 @patch("modulargeofm.utils.losses.to_one_hot", return_value=torch.tensor([[[1., 0.]]]))
 @patch("modulargeofm.utils.losses.tversky_loss", return_value=torch.tensor(0.0))
 @patch("modulargeofm.utils.losses.boundary_iou_loss", return_value=torch.tensor(0.0))
 def test_combined_loss_mask_normalization(mock_boundary, mock_tversky, mock_onehot):
 
-    loss_fn = CombinedSegLoss(num_classes=2, ce_weight=1.0, tversky_weight=0.0, boundary_weight=0.0)
+    loss_fn = CombinedSegLoss(num_classes=2,
+                              use_uncertainty_weighting=False, 
+                              ce_weight=1.0, 
+                              tversky_weight=0.0, 
+                              boundary_weight=0.0)
 
     # Force CE to output elementwise tensor so mask affects it
     def fake_bce(pred_logits, target_onehot, reduction='none'):
@@ -336,13 +341,13 @@ def test_combined_loss_mask_normalization(mock_boundary, mock_tversky, mock_oneh
         target = to_one_hot(torch.tensor([[0, 1]]), num_classes=2)
         mask = torch.tensor([[0.0, 1.0]])  # only second pixel is valid
 
-        out, _, _, _ = loss_fn(pred, target, mask=mask)
+        out = loss_fn(pred, target, mask=mask)
 
         # Expected masked CE:
         # numerator = 6.0
         # denom = 1
         # CE = 6
-        assert torch.isclose(out, torch.tensor(6.0), atol=1e-6)
+        assert torch.isclose(out['loss'], torch.tensor(6.0), atol=1e-6)
 
 @patch("modulargeofm.utils.losses.to_one_hot", return_value=torch.randn(1, 3, 2, 2))
 @patch("modulargeofm.utils.losses.tversky_loss", return_value=torch.tensor(1.0))
@@ -353,12 +358,17 @@ def test_combined_loss_multiclass_uses_cross_entropy(mock_boundary, mock_tversky
         return torch.ones(1, 2, 2) * 5.0
 
     with patch("torch.nn.functional.cross_entropy", fake_ce):
-        loss_fn = CombinedSegLoss(num_classes=3, ce_weight=1.0, tversky_weight=0.0, boundary_weight=0.0)
+        loss_fn = CombinedSegLoss(num_classes=3, 
+                                  use_uncertainty_weighting=False,
+                                  ce_weight=1.0, 
+                                  tversky_weight=0.0, 
+                                  boundary_weight=0.0)
 
         pred = torch.randn(1, 3, 2, 2)
         target = torch.randint(0, 3, (1, 2, 2))
 
-        out, _, _, _ = loss_fn(pred, target)
+        out = loss_fn(pred, target)
+        print('out', out)
 
         # reduction='mean' → mean of all 4 pixels → 5
-        assert torch.isclose(out, torch.tensor(5.0), atol=1e-6)
+        assert torch.isclose(out['loss'], torch.tensor(5.0), atol=1e-6)

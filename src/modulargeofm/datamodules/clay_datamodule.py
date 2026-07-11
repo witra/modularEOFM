@@ -230,8 +230,9 @@ class ClayIterableDataset(IterableDataset):
             gc.collect()
                 
 class ClayDataset(Dataset):
-    def __init__(self, chip_zarr_dir, augment=None, num_augment=1, pred=False):
+    def __init__(self, chip_zarr_dir, band_idxs=None, augment=None, num_augment=1, pred=False):
         self.chip_zarr_dir = chip_zarr_dir
+        self.band_idxs = band_idxs
         self.augment = augment
         self.num_augment = num_augment
         self.pred=pred
@@ -251,7 +252,11 @@ class ClayDataset(Dataset):
         idx = idx // self.num_augment  if self.augment else idx
         path_id, i = self.index[idx]
         z = zarr.open(self.zarr_paths[path_id], mode='r')
-        pixel = torch.from_numpy(z['pixels'][i])
+        if not self.band_idxs:
+            pixel = torch.from_numpy(z['pixels'][i][:, :, :])
+        else:
+            pixel = torch.from_numpy(z['pixels'][i][self.band_idxs, :, :])
+        
         if self.pred:
             ycoord = z['ycoord'][i]
             xcoord = z['xcoord'][i]
@@ -300,7 +305,9 @@ class ClayIterableDataModule(L.LightningDataModule):
         Spatial dimensions of input patches.
     input_overlap : dict, default={'x': 0, 'y': 0}
         Overlap size between adjacent patches.
-    verify_fn : {"basic"} or callable, default='basic'
+    verify_x_fn : {"default"} or callable, default='default'
+        Function for validating patch quality.
+    verify_y_fn : {"default"} or callable, default='default'
         Function for validating patch quality.
     augmentation : callable or str, optional
         Optional data augmentation function.
@@ -360,7 +367,8 @@ class ClayIterableDataModule(L.LightningDataModule):
                  metadata_path: str,
                  input_dims: dict,
                  input_overlap: dict={'x': 0, 'y': 0},
-                 verify_fn: Union[Callable, str]='default',
+                 verify_x_fn: Union[Callable, str]='default',
+                 verify_y_fn: Union[Callable, str]='default',
                  augmentation: Union[Callable, str]=None,
                  batch_size: int=1,
                  num_workers: int=4,
@@ -375,7 +383,8 @@ class ClayIterableDataModule(L.LightningDataModule):
         self.metadata = Box(yaml.safe_load(open(metadata_path)))
         self.input_dims = input_dims
         self.input_overlap = input_overlap
-        self.verify_fn = verify_fn
+        self.verify_x_fn = verify_x_fn
+        self.verify_y_fn = verify_y_fn
         self.augmentation = augmentation
         self.batch_size = batch_size
         self.num_workers = num_workers
@@ -449,7 +458,8 @@ class ClayIterableDataModule(L.LightningDataModule):
                                                 input_dims=self.input_dims,
                                                 input_overlap=self.input_overlap,
                                                 mode="train",
-                                                verify_x_fn=self.verify_fn,
+                                                verify_x_fn=self.verify_x_fn,
+                                                verify_y_fn=self.verify_y_fn,
                                                 batch_size=self.batch_size,
                                                 augmentation=self.augmentation,
                                                 filter_x_thres=self.filter_x_thres,
@@ -459,7 +469,8 @@ class ClayIterableDataModule(L.LightningDataModule):
                                               input_dims=self.input_dims,
                                               input_overlap=self.input_overlap,
                                               mode="val",
-                                              verify_x_fn=self.verify_fn,
+                                              verify_x_fn=self.verify_x_fn,
+                                              verify_y_fn=self.verify_y_fn,
                                               batch_size=self.batch_size,
                                               filter_x_thres=self.filter_x_thres,
                                               filter_y_thres=self.filter_y_thres
@@ -471,7 +482,8 @@ class ClayIterableDataModule(L.LightningDataModule):
                                                input_dims=self.input_dims,
                                                input_overlap=self.input_overlap,
                                                mode="test",
-                                               verify_x_fn=self.verify_fn,
+                                               verify_x_fn=self.verify_x_fn,
+                                               verify_y_fn=self.verify_y_fn,
                                                batch_size=self.batch_size,
                                                filter_x_thres=self.filter_x_thres,
                                                filter_y_thres=self.filter_y_thres
@@ -482,8 +494,9 @@ class ClayIterableDataModule(L.LightningDataModule):
             self.pred_ds = ClayIterableDataset(pred_samples,
                                                 input_dims=self.input_dims,
                                                 input_overlap=self.input_overlap,
-                                                verify_x_fn=self.verify_fn,
                                                 mode="predict",
+                                                verify_x_fn=self.verify_x_fn,
+                                                verify_y_fn=self.verify_y_fn,
                                                 batch_size=self.batch_size,
                                                 filter_x_thres=self.filter_x_thres,
                                                 filter_y_thres=self.filter_y_thres
