@@ -3,6 +3,9 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 class LoSAAdepter(nn.Module):
+    """
+    ref: https://doi.org/10.48550/arXiv.2402.02887
+    """
     def __init__(self, dim, r=8):
         super().__init__()
         self.alpha = nn.Parameter(torch.ones(1))
