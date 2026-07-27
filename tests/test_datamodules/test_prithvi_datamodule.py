@@ -1,0 +1,451 @@
+import os
+import pytest
+import torch
+import yaml
+import types
+import numpy as np
+import xarray as xr
+import zarr
+from unittest.mock import MagicMock, patch, mock_open
+from box import Box
+from modulargeofm.datamodules.prithvi_datamodule import PrithviIterableDataset, PrithviDataset, PrithviIterableDataModule 
+
+# ----------------------------------------
+# PrithviIterableDataset
+# ----------------------------------------
+class FakeXRArray:
+    def __init__(self, values):
+        self.values = values
+    def mean(self):
+        return self
+
+class FakeXRDataset:
+    def __init__(self, data, bandnames, num_times=1):
+        self.data = data
+        self.bandnames = bandnames
+        self.dims = {"time":num_times} 
+    def __getitem__(self, keys):
+        return self
+    
+    def __len__(self):
+        return self.dims["time"]
+
+    def isel(self, *args, **kwargs):
+        return self
+
+    def expand_dims(self, **kwargs):
+        return self
+
+    def to_array(self, dim=None):
+        return types.SimpleNamespace(values=self._data)
+
+    @property
+    def rio(self):
+        return self
+
+    def resolution(self):
+        return (10.0, 10.0)
+
+    @property
+    def crs(self):
+        return types.SimpleNamespace(to_epsg=lambda: 4326)
+
+    def __getattr__(self, name):
+        if name in ["x", "y"]:
+            return FakeXRArray(np.array([0.0, 1.0]))
+        raise AttributeError
+    
+    def close(self):
+        return None
+
+@pytest.fixture
+def dummy_samples():
+    return {
+        "sample1": dict(
+            pixels_path='dummy_path.zarr',
+            wavelist=[1, 2, 3],
+            bandwidth=[ 10, 10, 10],
+            mean=[ 1, 1, 1],
+            std=[ 0.5, 0.5, 0.5],
+            bandnames=['label','B1', 'B2', 'B3'],
+            input_mode="spectral",
+            kernel_size=3,
+        )
+    }
+@pytest.fixture
+def dummy_pred_samples():
+    return {
+        "sample1": dict(
+            pixels_path='dummy_path.zarr',
+            wavelist=[1, 2, 3, 4],
+            bandwidth=[10, 10, 10, 10],
+            mean=[1, 1, 1, 1],
+            std=[0.5, 0.5, 0.5, 0.5],
+            bandnames=['B1', 'B2', 'B3', 'B4'],
+            input_mode="spectral",
+            kernel_size=3,
+        )
+    }
+@pytest.fixture(params=[('train', 1),
+                        ('train', 4), 
+                        ('val', 1),
+                        ('val', 4),
+                        ('test', 1),
+                        ('test', 4), 
+                        ('predict', 1),
+                        ('predict', 4)
+                        ])
+def ds(dummy_samples, dummy_pred_samples, request):
+    mode, batch_size = request.param
+    ds = PrithviIterableDataset(
+        samples=dummy_samples if mode != 'predict' else dummy_pred_samples,
+        input_dims={'x': 16, 'y': 16},
+        input_overlap={'x': 0, 'y': 0},
+        mode=mode,
+        verify_x_fn='default',
+        verify_y_fn='default',
+        batch_size=batch_size,
+        augmentation=None,
+        filter_x_thres=0.01,
+        filter_y_thres=0.001
+    )
+    return ds , mode
+
+@pytest.fixture(params=['None', 'multi'])
+def worker_info(request):
+    if request.param == 'None':
+        return None
+    mock_info = MagicMock()
+    mock_info.id = 0
+    mock_info.num_workers = 2
+    return mock_info
+
+def test_dataset_init_basic(ds, request):
+    """Ensure attributes are set correctly."""
+    ds, mode = ds
+    sample_1 = ds.samples['sample1']
+    assert os.path.basename(sample_1['pixels_path']).split('.')[1] == 'zarr'
+    assert ds.mode == mode
+    assert callable(ds.verify_x_fn)
+    assert callable(ds.verify_y_fn)
+    assert isinstance(ds.input_dims, dict)
+    assert isinstance(ds.input_overlap, dict)
+    assert isinstance(ds.filter_x_thres, float)
+    assert isinstance(ds.filter_y_thres, float)
+
+def test_invalid_verify_fn_raises(dummy_samples):
+    """Invalid verify_fn must raise ValueError."""
+    with pytest.raises(ValueError):
+        PrithviIterableDataset(
+            samples=dummy_samples,
+            input_dims={"x": 16, "y": 16},
+            input_overlap=None,
+            mode="train",
+            verify_x_fn="unknown",
+            verify_y_fn="unknown"
+        )
+def dummy_accepted_batched_data():
+    C, T, H, W =  4, 1, 16, 16  # channels, temporal, height, width
+    pixels = np.random.rand(C, T, H, W).astype(np.float32)
+    x = np.arange(W)
+    y = np.arange(H)
+    t = np.arange(T)
+    band = np.arange(C)
+    
+    ds = xr.Dataset(
+        data_vars={
+            "pixels": (( "band", "t", "y", "x"), pixels)
+        },
+        coords={
+            "x": ("x", x),
+            "y": ("y", y),
+            "t": ("t", t),
+            "band": ("band", band),
+        }
+    )
+    ds = ds.rio.write_crs("EPSG:4326")
+    return ds
+
+def dummy_reject_batched_data():
+    C, T, H, W =  4, 1, 16, 16  # channels, height, width
+    pixels = np.zeros((C, T, H, W)).astype(np.float32)
+    x = np.arange(W)
+    y = np.arange(H)
+    t = np.arange(T)
+    band = np.arange(C)
+    # batch = np.arange(B)
+    ds = xr.Dataset(
+        data_vars={
+            "pixels": (( "band", "t", "y", "x"), pixels)
+        },
+        coords={
+            "x": ("x", x),
+            "y": ("y", y),
+            "t": ("t", t),
+            "band": ("band", band),
+        }
+    )
+    ds = ds.rio.write_crs("EPSG:4326")
+    return ds
+
+class FakeBatchGenerator:
+    def __init__(self, subset, input_dims, input_overlap):
+        self.subset = subset
+        self.input_dims = input_dims
+        self.input_overlap = input_overlap
+
+    def __iter__(self):
+        dummy_data = [dummy_accepted_batched_data(), dummy_reject_batched_data()]
+        for i in range(len(dummy_data)):
+            yield dummy_data[i]
+
+class FakeNormalize:
+    def __init__(self, mean, std):
+        self.mean = mean
+        self.std = std
+
+    def __call__(self, x):
+        return (x - self.mean.view(1, -1, 1, 1)) / self.std.view(1, -1, 1, 1)
+    
+def fake_batched(iterable, batch_size):
+    batch = []
+    for item in iterable:
+        batch.append(item)
+        if len(batch) == batch_size:
+            yield batch
+            batch = []
+    if batch:
+        yield batch
+    
+def test_iter_yields_valid_batches(monkeypatch, ds):
+    monkeypatch.setattr("modulargeofm.datamodules.prithvi_datamodule.xr.open_zarr",
+                        lambda *a, **k: FakeXRDataset(
+                            data=np.random.rand(2, 1, 4, 4).astype(np.float32),  # [bands, T, H, W]
+                            bandnames=["label", "b1"],
+                        ))
+    monkeypatch.setattr("modulargeofm.datamodules.prithvi_datamodule.create_batch_generator", FakeBatchGenerator)
+    monkeypatch.setattr("modulargeofm.datamodules.prithvi_datamodule.Normalize", FakeNormalize)
+    monkeypatch.setattr("modulargeofm.datamodules.prithvi_datamodule.batched", fake_batched)
+    monkeypatch.setattr("modulargeofm.datamodules.prithvi_datamodule.get_worker_info", lambda: None)
+    
+    ds, mode = ds
+    batch_size = ds.batch_size
+    num_channels = 3 if mode != 'predict' else 4
+
+    output = next(iter(ds))
+    assert isinstance(output, dict) 
+
+    # test the returned keys and types
+    assert "pixels" in output
+    assert "y" in output
+    assert "temporal_coords" in output
+    assert "location_coords" in output
+    assert isinstance(output["pixels"], torch.Tensor)
+    assert isinstance(output["y"], list) if mode=='predict' else isinstance(output["y"], torch.Tensor)
+
+    # test the the filtered batch size
+    assert len(output["pixels"]) == 2 if mode == 'predict' and batch_size > 1 else 1  # filter patch in different modes
+    assert len(output["y"][0]) == 2 if mode == 'predict' and batch_size > 1 else 1  # filter patch in different modes
+    
+    # test the shape 
+    # print(output["pixels"][0].size())
+    # print(num_channels, ds.input_dims['y'], ds.input_dims['x'])
+    assert output["pixels"][0].size() == (num_channels, 1, ds.input_dims['y'], ds.input_dims['x']) if mode == 'predict' else (num_channels-1, 1, ds.input_dims['y'], ds.input_dims['x'])
+    assert len(output["y"]) == 3 if mode == 'predict' else output["y"][0].size() == (ds.input_dims['y'], ds.input_dims['x'])
+    # assert output["y"][0].size() == (ds.input_dims['y'], ds.input_dims['x']) if mode != 'predict' else len(output["y"][0])==3
+     
+# ----------------------------------------
+# PrithviFMDataset
+# ----------------------------------------
+def create_test_zarr(path, n=3, c=4, t=1, h=8, w=8):
+    root = zarr.open(path, mode="w")
+
+    root.create_array(
+        "pixels",
+        data=np.random.rand(n, c, t, h, w).astype(np.float32)
+    )
+    root.create_array(
+        "labels",
+        data=np.random.randint(0, 2, size=(n, h, w)).astype(np.int64)
+    )
+
+    root.create_array(
+            "temporal_coords",
+            data=np.random.rand(n, 1, 2).astype(np.float32)
+    )
+    
+    root.create_array(
+        "location_coords",
+        data=np.random.rand(n, 2).astype(np.float32)
+    )
+
+    
+    root.attrs["waves"] = list(range(c))
+    root.attrs["gsd"] = [10.0] 
+
+def test_len_multiple_zarrs(tmp_path):
+    zarr1 = tmp_path / "a.zarr"
+    zarr2 = tmp_path / "b.zarr"
+
+    create_test_zarr(zarr1, n=2)
+    create_test_zarr(zarr2, n=3)
+
+    ds = PrithviDataset(str(tmp_path))
+
+    assert len(ds) == 5
+
+def test_getitem_returns_expected_dict(tmp_path):
+    zarr_path = tmp_path / "test.zarr"
+    create_test_zarr(zarr_path, n=1)
+
+    ds = PrithviDataset(str(tmp_path))
+    sample = ds[0]
+
+    assert isinstance(sample, dict)
+
+    required_keys ={'pixels', 'y', 'temporal_coords', 'location_coords'}
+    assert required_keys.issubset(sample.keys())
+
+    assert isinstance(sample["pixels"], torch.Tensor)
+    assert isinstance(sample["y"], torch.Tensor)
+    assert isinstance(sample["temporal_coords"], torch.Tensor)
+    assert isinstance(sample["location_coords"], torch.Tensor)
+
+    assert sample["pixels"].ndim == 4  # [C, T, H, W]
+    assert sample["y"].ndim == 2  # [H, W]
+    assert sample["temporal_coords"].shape == (1, 2)
+    assert sample["location_coords"].shape == (2,)
+
+
+def test_transform_applied(tmp_path):
+    zarr_path = tmp_path / "test.zarr"
+    create_test_zarr(zarr_path, n=1)
+
+    def transform(x, y):
+        return x + 1, y+1
+
+    ds = PrithviDataset(str(tmp_path), augment=transform)
+    sample = ds[0]
+
+    assert torch.all(sample["pixels"] >= 1)
+    assert torch.all(sample["y"] >= 1)
+
+def test_indexing_across_files(tmp_path):
+    create_test_zarr(tmp_path / "a.zarr", n=2)
+    create_test_zarr(tmp_path / "b.zarr", n=2)
+
+    ds = PrithviDataset(str(tmp_path))
+
+    samples = [ds[i] for i in range(len(ds))]
+
+    assert len(samples) == 4
+    for s in samples:
+        assert "pixels" in s
+
+
+# ----------------------------------------
+# PrithviIterableDataModule
+# ----------------------------------------
+# Sample metadata to mock yaml content
+META = {
+    "kind1": { "input_mode": "spectral", 
+               "wavelist": {"wl": 1},
+               "bandwidths": {"b": 1},
+                "bandnames": ["b"],
+                  "mean": {"b": 0}, 
+                  "std": {"b": 1}, 
+                 },
+}
+
+@pytest.fixture()
+def datamodule():
+    yaml_content = yaml.dump(META)
+    with patch("builtins.open", mock_open(read_data=yaml_content)):
+        dm =  PrithviIterableDataModule(
+            zarr_dirs=['./dummy_zarr_dir1/', './dummy_zarr_dir2/'],
+            data_kinds=['S2_xz', 'DEM_yz'],
+            metadata_path='./dummy_metadata.yaml',
+            input_dims={'x': 64, 'y': 64},
+            input_overlap={'x': 16, 'y': 16},
+            verify_x_fn='default',
+            verify_y_fn='default',
+            augmentation=None,
+            batch_size=2,
+            num_workers=0,
+            filter_x_thres=0.01,
+            filter_y_thres=0.001
+        )
+    return dm
+         
+         
+@patch("builtins.open", new_callable=mock_open, read_data=yaml.dump(META))
+def test_prithvi_datamodule_init(mock_open_func):
+    """Test datamodule initialization."""
+    
+    metadata_path = './dummy_metadata.yaml'
+    dm =  PrithviIterableDataModule(
+        zarr_dirs=['./dummy_zarr_dir1/', './dummy_zarr_dir2/',],
+        data_kinds=['S2_xz', 'DEM_yz'],
+        metadata_path=metadata_path,
+        input_dims={'x': 64, 'y': 64},
+        input_overlap={'x': 16, 'y': 16},
+        verify_x_fn='default',
+        verify_y_fn='default',
+        augmentation=None,
+        batch_size=2,
+        num_workers=0,
+        filter_x_thres=0.01,
+        filter_y_thres=0.001
+        )
+
+    # ---------- Assertions ---------
+    mock_open_func.assert_called_once_with(metadata_path)  
+    assert isinstance(dm.zarr_dirs, list) and all(isinstance(p, str) for p in dm.zarr_dirs)
+    assert isinstance(dm.data_kinds, list) and all(isinstance(k, str) for k in dm.data_kinds)
+    assert isinstance(dm.input_dims, dict) and dm.input_dims == {'x': 64, 'y': 64}
+    assert isinstance(dm.input_overlap, dict) and dm.input_overlap == {'x': 16, 'y': 16}
+    assert callable(dm.verify_x_fn) or dm.verify_x_fn == 'default'
+    assert callable(dm.verify_y_fn) or dm.verify_y_fn == 'default'
+    assert callable(dm.augmentation) or dm.augmentation is None
+    assert isinstance(dm.batch_size, int) and dm.batch_size == 2
+    assert isinstance(dm.num_workers, int) and dm.num_workers == 0
+    assert isinstance(dm.split_ratio, float) and dm.split_ratio == 0.8
+    assert isinstance(dm.filter_x_thres, float) and dm.filter_x_thres == 0.01
+    assert isinstance(dm.filter_y_thres, float) and dm.filter_y_thres == 0.001
+
+def test_construct_samples(datamodule):
+    zarr_paths = ['dummy1.zaar', 'dummy3.zaar', 'dummyZ.zaar']
+    kinds = ['kind1', 'kind1', 'kind1']
+    samples = datamodule.construct_samples(zarr_paths, kinds)
+
+    assert isinstance(samples, dict)
+    assert all(isinstance(samples[key], dict) for key in samples.keys())
+    assert list(samples['dummy1'].keys()) == ['pixels_path', 'wavelist', 'bandnames', 'mean', 'std']
+
+@patch("modulargeofm.datamodules.prithvi_datamodule.train_test_split")
+@patch("modulargeofm.datamodules.prithvi_datamodule.PrithviIterableDataModule.construct_samples")
+@patch("modulargeofm.datamodules.prithvi_datamodule.glob.glob")
+@patch("modulargeofm.datamodules.prithvi_datamodule.PrithviIterableDataset")
+@pytest.mark.parametrize("stage", ["fit", "test", "predict"])
+def test_setup_stages(mock_dataset, 
+                      mock_glob, 
+                      mock_construct_samples, 
+                      mock_traintest_split, 
+                      stage, 
+                      datamodule
+                      ):
+    mock_dataset.return_value =  "PrithviIterableDataset"
+    mock_glob.return_value = MagicMock()
+    mock_traintest_split.return_value = ('train_path', 'val_path', 'train_kind', 'val_kind')
+    mock_construct_samples.return_value = MagicMock()
+
+    datamodule.setup(stage=stage)
+    if stage=='fit': 
+        print('train ds', datamodule.train_ds)
+
+    attrs = {"fit": ["train_ds", "val_ds"], "test": ["test_ds"], "predict": ["pred_ds"]}
+    assert all(hasattr(datamodule, attr) for attr in attrs[stage]) 
+    assert all(getattr(datamodule, attr) == "PrithviIterableDataset" for attr in attrs[stage])  
+
+
+
