@@ -34,7 +34,7 @@ def tversky_index(pred_logits, target, mask=None, num_classes=1, reduction='mean
         Tversky Index. Scalar if reduction is 'mean' or 'sum', else per-sample tensor.
     """
     p = torch.sigmoid(pred_logits) if num_classes == 1 else torch.softmax(pred_logits, dim=1)
-    p = (p > 0.5).float()
+    p = (p > 0.5).float() if num_classes == 1 else to_one_hot(torch.argmax(p, dim=1, keepdim=True).float(), num_classes=num_classes)  # [B, 1, H, W] for binary or [B, C, H, W] for multiclass
 
     if mask is not None and mask.ndim < target.ndim:
         mask = mask.unsqueeze(1)  # [B,1,H,W]
@@ -50,15 +50,15 @@ def tversky_index(pred_logits, target, mask=None, num_classes=1, reduction='mean
         FP = (p * (ones - target)).sum(dim=[2,3])
         FN = ((ones - p) * target).sum(dim=[2,3])
 
-    tversky = (TP + eps) / (TP + alpha * FP + beta * FN + eps)
-    ti = tversky.mean(dim=1)  # average across classes
+    tversky = (TP + eps) / (TP + alpha * FP + beta * FN + eps) # [B ,C]
+    ti = tversky.mean(dim=1)  # average across classes [B, 1] 
 
     if reduction == 'mean':
-        return ti.mean()
+        return ti.mean() # global reduction across batch [1]
     elif reduction == 'sum':
-        return ti.sum()
+        return ti.sum() # global reduction across batch [1]
     else:
-        return ti  # per-sample
+        return ti  # per batch metric [B, 1]
     
 def dice_coefficient(pred_logits, target, num_classes=1, reduction='mean', eps=1e-6):
     """
