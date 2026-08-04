@@ -51,14 +51,17 @@ def tversky_index(pred_logits, target, mask=None, num_classes=1, reduction='mean
         FN = ((ones - p) * target).sum(dim=[2,3])
 
     tversky = (TP + eps) / (TP + alpha * FP + beta * FN + eps) # [B ,C]
-    ti = tversky.mean(dim=1)  # average across classes [B, 1] 
 
     if reduction == 'mean':
-        return ti.mean() # global reduction across batch [1]
+        return tversky.mean() # [1]
     elif reduction == 'sum':
-        return ti.sum() # global reduction across batch [1]
-    else:
-        return ti  # per batch metric [B, 1]
+        return tversky.sum() # [1]
+    elif reduction == 'batch':
+        return tversky.mean(dim=1) # [B]
+    elif reduction == 'class':
+        return tversky.mean(dim=0) # [C]
+    elif reduction == None:
+        return tversky  # [B ,C]
     
 def dice_coefficient(pred_logits, target, num_classes=1, reduction='mean', eps=1e-6):
     """
@@ -119,7 +122,7 @@ def boundary_iou(pred_logits, target, mask=None, num_classes=1, kernel_size=3, r
         Boundary IoU. Scalar if reduction='mean' or 'sum', else per-class tensor of shape [C].
     """
     p = torch.sigmoid(pred_logits) if num_classes == 1 else torch.softmax(pred_logits, dim=1)
-    p = (p > 0.5).float()
+    p = (p > 0.5).float() if num_classes == 1 else to_one_hot(torch.argmax(p, dim=1, keepdim=True).float(), num_classes=num_classes)  # [B, 1, H, W] for binary or [B, C, H, W] for multiclass
     
     pred_boundary = boundary_map(p, kernel_size=kernel_size)
     target_boundary = boundary_map(target, kernel_size=kernel_size)
@@ -130,15 +133,20 @@ def boundary_iou(pred_logits, target, mask=None, num_classes=1, kernel_size=3, r
         pred_boundary = pred_boundary * mask
         target_boundary = target_boundary * mask
   
-    intersection = (pred_boundary * target_boundary).sum(dim=[0, 2, 3])
-    union = ((pred_boundary + target_boundary)>0).float().sum(dim=[0, 2, 3])
-    iou = (intersection) / (union + eps) # per class metric [C]
+    intersection = (pred_boundary * target_boundary).sum(dim=[2, 3])
+    union = ((pred_boundary + target_boundary)>0).float().sum(dim=[2, 3])
+    iou = (intersection) / (union + eps) # per class metric [B, C]
+    
     if reduction == 'mean':
-        return iou.mean()
+        return iou.mean() # [1]
     elif reduction == 'sum':
-        return iou.sum()
-    else:
-        return iou
+        return iou.sum() # [1]
+    elif reduction == 'batch':
+        return iou.mean(dim=1) # [B]
+    elif reduction == 'class':
+        return iou.mean(dim=0) # [C]
+    elif reduction == None:
+        return iou  # [B ,C]
 
 class SegmentationMetrics(Metric):
     """
