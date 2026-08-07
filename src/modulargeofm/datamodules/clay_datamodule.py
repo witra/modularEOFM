@@ -42,8 +42,9 @@ class ClayIterableDataset(IterableDataset):
         Augmentation function applied to input tensors (used in training/validation modes).
     return datacube where:       
         datacube["pixels"],  # [B C H W]
-        datacube["time"],  # [B 2]
-        datacube["latlon"],  # [B 2]
+        datacube["y"],  # [B, H, W]
+        datacube["time"],  # [B 4]
+        datacube["latlon"],  # [B 4]
         datacube["gsd"],  # 1
         datacube["waves"],  # [N]
     """
@@ -148,7 +149,7 @@ class ClayIterableDataset(IterableDataset):
                 xcoord_batch = []
                 ycoord_batch = []
                 spatial_ref_batch = []
-                
+                # TODO: Make sure the the location is in lon and lat
                 for patch_ds in batch:
                     patch_np = patch_ds.to_array(dim='pixels').values
                     x_coords = patch_ds['x']
