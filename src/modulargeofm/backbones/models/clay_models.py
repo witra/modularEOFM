@@ -1,7 +1,6 @@
-from kornia import feature
 import torch
 from torch import nn
-from einops import rearrange, repeat
+from einops import rearrange
 from modulargeofm.backbones.decoders.adapters import LoSAAdepter
 from modulargeofm.backbones.encoder.clay_encoder import clay_encoder_base, clay_encoder_small, clay_encoder_large, ClayTransformerEncoder
 from modulargeofm.backbones.decoders.mlp import SimpleMLPDecoder
@@ -58,8 +57,8 @@ class ClayMLPSegmentor(nn.Module):
         W_patches = W_in // self.encoder_config['patch_size']
         x = rearrange(x, "B (H W) D -> B D H W", H=H_patches, W=W_patches)
         
-        x = self.decoder([x]) # do we need this?
-        # tomorrow, try to training
+        x = self.decoder([x])
+
         return self.head(x)
     
     def load_encoder_weights(self, ckpt_path, map_location='cpu'):
