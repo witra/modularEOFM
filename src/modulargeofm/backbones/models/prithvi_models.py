@@ -33,15 +33,16 @@ class PritviMLPSegmentor(nn.Module):
 
     def forward(self, datacube):
         """
-                datacube["pixels"],  # [B, C, H, W] or [B, C, T, H, W ]
-                datacube["temporal_coords"],  # [B T, 2]
-                datacube["location_coords"],  # [B, 2]
+            datacube["pixels"],  # [B, C, H, W] or [B, C, T, H, W ]
+            datacube["temporal_coords"],  # [B T, 2]
+            datacube["location_coords"],  # [B, 2]
+        
+            location_coords: lat and lon info with shape (B, 2).
+            temporal_coords: year and day-of-year info with shape (B, T, 2).
+            tokens_per_frame: number of tokens for each frame in the sample. If provided, embeddings will be repeated over T dimension, and final shape is (B, T*tokens_per_frame, embed_dim).
         """
         H_in, W_in = datacube["pixels"][-2], datacube["pixels"][-1], 
-        # location_coords: lat and lon info with shape (B, 2).
-        # temporal_coords: year and day-of-year info with shape (B, T, 2).
-        # tokens_per_frame: number of tokens for each frame in the sample. If provided, embeddings will be
-        # repeated over T dimension, and final shape is (B, T*tokens_per_frame, embed_dim).
+        
         features = self.encoder.forward_features(datacube["pixels"],  datacube["temporal_coords"], datacube["location_coords"]) # List of features [[B, 1+L, D], ...]
         x = features[-1][:, 1:, :] # [B L D] , D = dim
         for i in range(len(self.LoSAs)):
