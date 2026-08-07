@@ -49,15 +49,17 @@ def tversky_loss(pred_logits, target, mask=None, alpha=0.7, beta=0.3, eps=1e-6, 
 
     tversky = (TP) / (TP + alpha * FP + beta * FN + eps)
     loss = 1. - tversky.mean(dim=1)  # average across classes
-    # print('loss shape in tversky_loss:', tversky.shape, loss.shape)
-    # print(loss)
 
     if reduction == 'mean':
-        return loss.mean()
+        return loss.mean() # [1]
     elif reduction == 'sum':
-        return loss.sum()
-    else:
-        return loss  # per-sample
+        return loss.sum() # [1]
+    elif reduction == 'batch':
+        return loss.mean(dim=1) # [B]
+    elif reduction == 'class':
+        return loss.mean(dim=0) # [C]
+    elif reduction == None:
+        return loss  # [B ,C]
 
 def boundary_distance_loss(pred_logits, target, mask=None, alpha=0.5, beta=0.5,  eps=1e-16, num_classes=2):
     """
@@ -119,7 +121,6 @@ def boundary_distance_loss(pred_logits, target, mask=None, alpha=0.5, beta=0.5, 
         weighted_dist_bg = ((ones-p) * distmap_bg).sum(dim=[2, 3])
         normalizer_fg = distmap_fg.sum(dim=[2, 3]) + eps
         normalizer_bg = distmap_bg.sum(dim=[2, 3]) + eps
-    # print('check val loss', alpha, weighted_dist_fg, normalizer_fg, beta, weighted_dist_bg, normalizer_bg)
     return 1-(alpha * weighted_dist_fg / normalizer_fg + beta * weighted_dist_bg / normalizer_bg).mean()
 
 def boundary_iou_loss(pred_logits, target, mask=None, num_classes=2, kernel_size=3, reduction='mean', eps=1e-6):
@@ -170,11 +171,16 @@ def boundary_iou_loss(pred_logits, target, mask=None, num_classes=2, kernel_size
     loss = 1. - biou
 
     if reduction == 'mean':
-        return loss.mean()
+        return loss.mean() # [1]
     elif reduction == 'sum':
-        return loss.sum()
-    else:
-        return loss
+        return loss.sum() # [1]
+    elif reduction == 'batch':
+        return loss.mean(dim=1) # [B]
+    elif reduction == 'class':
+        return loss.mean(dim=0) # [C]
+    elif reduction == None:
+        return loss  # [B ,C]
+    
 
 class CombinedSegLoss(nn.Module):
     """
