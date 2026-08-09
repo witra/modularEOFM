@@ -338,7 +338,7 @@ class PrithviIterableDataModule(L.LightningDataModule):
 
     Examples
     --------
-    >>> datamodule = CopernicusFMDataModule(
+    >>> datamodule = PrithviIterableDataModule(
     ...     zarr_dirs=["/data/zarr/train"],
     ...     data_kinds=["spectral"],
     ...     metadata_path="metadata.yaml",
