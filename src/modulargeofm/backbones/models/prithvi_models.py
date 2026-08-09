@@ -1,4 +1,3 @@
-# import the encoder from Terratorch
 import torch
 from torch import nn
 from einops import rearrange
@@ -27,7 +26,7 @@ class PritviMLPSegmentor(nn.Module):
         self.decoder = SimpleMLPDecoder(embed_dims=[self.encoder_config['dim']], **self.decoder_config)
         
         self.head = SegmentationHead(
-            in_channels=self.decoder_config['out_channels'], #self.encoder_config['dim'], #
+            in_channels=self.decoder_config['out_channels'],
             out_channels=num_class if num_class > 2 else 1,
             upscale_factor=self.encoder_config['patch_size'])
 
