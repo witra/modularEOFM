@@ -10,7 +10,6 @@ def get_cmap(num_classes):
     elif num_classes <= 20:
         base = cm.get_cmap('tab20')
     else:
-        # fallback: continuous → discretized
         base = cm.get_cmap('hsv')
 
     colors = base(np.linspace(0, 1, num_classes))
@@ -18,7 +17,6 @@ def get_cmap(num_classes):
 
 def create_validation_figure(images, gts, preds, num_classes, probs=None, names=[]):
     row = len(images)
-    # print('row:', row)
     col = 4 if probs is not None else 3
     fig, axes = plt.subplots(row, col, figsize=(15, 5*row), squeeze=False)
     cmap, colors = get_cmap(num_classes)
@@ -27,7 +25,6 @@ def create_validation_figure(images, gts, preds, num_classes, probs=None, names=
 
     # Image
     for i in range(row):
-        # print('i', i)
         axes[i, 0].imshow(images[i, :, :,:].cpu().numpy())
         axes[i, 0].set_title(f"Input Image {names[i]}  ")
         axes[i, 0].axis("off")
@@ -40,7 +37,7 @@ def create_validation_figure(images, gts, preds, num_classes, probs=None, names=
 
     # Prediction
     for i in range(row):
-        axes[i, 2].imshow(preds[i, :, :].squeeze().cpu().numpy(), cmap=cmap, vmin=0, vmax=num_classes-1)
+        axes[i, 2].imshow(preds[i, :, :].squeeze().float().cpu().numpy(), cmap=cmap, vmin=0, vmax=num_classes-1)
         axes[i, 2].set_title(f"Prediction {names[i]}")
         axes[i, 2].axis("off")
     
